@@ -65,31 +65,46 @@ record RotatingState where
   bytesRef  : IORef Integer
 
 rotatedPath : String -> Nat -> String
+rotatedPath base Z = base
 rotatedPath base i = base ++ "." ++ show i
 
-||| Rename `base.i` to `base.(i+1)` for `i` from `start` down to 1.
-||| Pre-existing targets are removed first.
-shiftRotated : HasIO io => (basePath : String) -> (start : Nat) -> io ()
-shiftRotated _    Z     = pure ()
-shiftRotated base (S k) = do
-  let source = rotatedPath base (S k)
-  let target = rotatedPath base (S (S k))
-  ignore $ removeFile target
-  ignore $ renameFile source target
-  shiftRotated base k
+||| Unlike `exists`, this also notices a file that cannot be read.
+isFree : HasIO io => String -> io Bool
+isFree path = do
+  Right h <- openFile path Read
+    | Left FileNotFound => pure True
+    | Left _            => pure False
+  closeFile h
+  pure False
 
+||| Clear the path of the file rotated `i` times by moving that file one
+||| rotation further, or by deleting it when no rotations are `remaining`.
+||| Stops at the first step that fails, so no file is ever replaced.
+makeRoom : HasIO io => (base : String) -> (i, remaining : Nat) -> io (Either FileError ())
+makeRoom base i remaining = do
+  let path = rotatedPath base i
+  False <- isFree path
+    | True => pure (Right ())
+  case remaining of
+    Z   => removeFile path
+    S k => do
+      Right () <- makeRoom base (S i) k
+        | failed => pure failed
+      renameFile path (rotatedPath base (S i))
+
+||| If a step fails, the current file stays in use and the next write tries
+||| again. The oldest copy is deleted last, so a failed rotation loses nothing.
 rotate : HasIO io => RotatingState -> io ()
 rotate st = do
-  current <- readIORef st.handleRef
-  ignore $ closeFile current
-  case st.config.maxFiles of
-    Z   => pure ()
-    S k => shiftRotated st.basePath k
-  ignore $ renameFile st.basePath (rotatedPath st.basePath 1)
-  Right fresh <- openFile st.basePath WriteTruncate
+  let beyondLimit = S st.config.maxFiles
+  Right () <- makeRoom st.basePath 0 beyondLimit
     | Left _ => pure ()
+  Right fresh <- openFile st.basePath Append
+    | Left _ => pure ()
+  closeFile !(readIORef st.handleRef)
   writeIORef st.handleRef fresh
   writeIORef st.bytesRef 0
+  ignore $ removeFile (rotatedPath st.basePath beyondLimit)
 
 rotateIfNeeded : HasIO io => RotatingState -> io ()
 rotateIfNeeded st = do
@@ -114,6 +129,9 @@ writeAndCount st msg = do
 ||| `basePath` is renamed to `basePath.1`, previous `.1` becomes `.2`,
 ||| and so on up to `config.maxFiles`. Files beyond that count are
 ||| deleted on rotation.
+|||
+||| If a file cannot be moved, writes continue to the current file and the
+||| next write tries again.
 |||
 ||| Returns `Left FileError` if the initial open failed, otherwise
 ||| `Right` with the callback's result.

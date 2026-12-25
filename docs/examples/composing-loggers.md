@@ -5,6 +5,7 @@ LogActions form a `Semigroup` and `Monoid`. Composing two loggers means both rec
 ## Fan-out to multiple destinations
 
 ```idris
+import System.File
 import Log4Types
 
 main : IO ()
@@ -13,6 +14,7 @@ main = do
     let logger = logStringStdout <+> fileAct
     logger <& "this goes to both stdout and app.log"
     | Left err => putStrLn "failed to open log file"
+  pure ()
 ```
 
 ## The silent logger

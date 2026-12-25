@@ -10,6 +10,13 @@ While pre-1.0, breaking changes may land in minor releases - they are marked
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-25
+
+### Fixed
+
+- File rotation no longer loses log lines, deletes copies within the limit or
+  crashes when a file cannot be moved or reopened.
+
 ## [0.6.0] - 2026-10-18
 
 Masking: `Masked` and `Hidden` fields keep sensitive values out of log

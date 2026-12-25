@@ -1,5 +1,6 @@
 module Log4Types.FileRotationSpec
 
+import System.Directory
 import System.File
 import System.File.Meta
 import Evince
@@ -14,6 +15,14 @@ cleanup = traverse_ (\suffix => ignore $ removeFile (tmpBase ++ suffix))
 
 readFileOrEmpty : HasIO io => String -> io String
 readFileOrEmpty path = either (const "") id <$> readFile path
+
+-- A directory with a file in it cannot be replaced or deleted as a file, not
+-- even by root, so two of them in a row stop a rotation.
+withObstacles : HasIO io => List String -> io a -> io a
+withObstacles suffixes action = do
+  let paths = map (tmpBase ++) suffixes
+  for_ paths $ \path => createDir path *> writeFile (path ++ "/keep") ""
+  action <* for_ paths (\path => removeFile (path ++ "/keep") *> removeDir path)
 
 tenChars : String
 tenChars = "xxxxxxxxxx"
@@ -108,3 +117,55 @@ fileRotationSpec = describe "File Rotation" $ do
       cleanup
       (hasOne, contents) `mustEqual`
         (False, tenChars ++ "\n" ++ tenChars ++ "\n" ++ "tail\n")
+
+    describe "when the files cannot be moved" $ do
+      it "keeps writing to the current file" $ do
+        cleanup
+        Right () <- withObstacles [".1", ".2"] $
+          withRotatingLogFile tmpBase (MkRotationConfig 5 1) $ \act => do
+            act <& "AAAAA"
+            act <& "BBBBB"
+          | Left _ => mustFail "open failed"
+        contents <- readFileOrEmpty tmpBase
+        cleanup
+        contents `mustEqual` "AAAAA\nBBBBB\n"
+
+      it "keeps the older copies" $ do
+        cleanup
+        ignore $ writeFile (tmpBase ++ ".1") "older\n"
+        Right () <- withObstacles [".2", ".3"] $
+          withRotatingLogFile tmpBase (MkRotationConfig 5 2) (<& "AAAAA")
+          | Left _ => mustFail "open failed"
+        current <- readFileOrEmpty tmpBase
+        older <- readFileOrEmpty (tmpBase ++ ".1")
+        cleanup
+        (current, older) `mustEqual` ("AAAAA\n", "older\n")
+
+      it "rotates on the next write after the obstacle is gone" $ do
+        cleanup
+        Right () <- withRotatingLogFile tmpBase (MkRotationConfig 10 1) $ \act => do
+          withObstacles [".1", ".2"] $ act <& tenChars
+          act <& "next"
+          act <& "ok"
+          | Left _ => mustFail "open failed"
+        rotated <- readFileOrEmpty (tmpBase ++ ".1")
+        current <- readFileOrEmpty tmpBase
+        cleanup
+        (rotated, current) `mustEqual` (tenChars ++ "\nnext\n", "ok\n")
+
+    it "starts a new file after the log directory was deleted and restored" $ do
+      let dir = tmpBase ++ "-dir"
+          path = dir ++ "/app.log"
+      ignore $ createDir dir
+      Right () <- withRotatingLogFile path (MkRotationConfig 5 1) $ \act => do
+        ignore $ removeFile path
+        removeDir dir
+        act <& "AAAAA"
+        ignore $ createDir dir
+        act <& "BBBBB"
+        act <& "ok"
+        | Left _ => mustFail "open failed"
+      contents <- readFileOrEmpty path
+      ignore $ removeFile path
+      removeDir dir
+      contents `mustEqual` "ok\n"

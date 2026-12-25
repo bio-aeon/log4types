@@ -3,6 +3,7 @@
 Long-running processes can fill up a log file indefinitely. `withRotatingLogFile` rotates the file when it exceeds a configured size, keeping a bounded number of older copies.
 
 ```idris
+import System.File
 import Log4Types
 
 main : IO ()
@@ -59,5 +60,5 @@ Use `withRotatingLogFile` instead of `withLogFile` when:
 
 - **Single-writer.** Concurrent writers to the same path will race on the byte counter and on the rename. Use one logger per file path.
 - **Byte counting is approximate.** The counter adds string length plus newline; multi-byte UTF-8 lines may rotate slightly past the limit.
-- **Rotation is best-effort.** If a rename fails (permissions, full disk), writes continue to the current file. Rotation will retry on the next write.
+- **Rotation is best-effort.** If a rename fails (permissions, full disk), writes continue to the current file. Rotation will retry on the next write. Until a rotation succeeds, the file can grow past the limit.
 - **Crash recovery.** If the process crashes between writes, the byte counter is lost. On the next start, the counter is initialised from the file's current size, so rotation still triggers correctly on the next overshoot.
